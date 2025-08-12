@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="lv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Alkohola uzskaite — skenētājs</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js"></script>
+  <link rel="icon" href="data:," />
+  <style>
+    @media (display-mode: standalone) { body { padding-top: 8px; } }
+    video { transform: scaleX(-1); }
+    /* Vienkārša pill klase bez Tailwind @apply, lai nerastos kļūdas */
+    .pill { padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.875rem; font-weight: 600; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <div class="max-w-4xl mx-auto p-4 space-y-4">
+    <header class="flex items-center justify-between">
+      <h1 class="text-2xl font-bold">📦 Alkohola uzskaite — skenētājs</h1>
+      <div class="flex items-center gap-2">
+        <button id="exportCsvBtn" class="px-3 py-2 rounded-lg bg-white border shadow-sm hover:bg-gray-50">⬇️ Eksportēt CSV</button>
+        <button id="resetBtn" class="px-3 py-2 rounded-lg bg-white border shadow-sm hover:bg-gray-50">🗑️ Notīrīt datus</button>
+      </div>
+    </header>
+
+    <section class="grid md:grid-cols-2 gap-4">
+      <div class="space-y-3">
+        <div class="p-3 bg-white rounded-2xl shadow border">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-sm text-gray-600">Skenēšanas režīms</span>
+            <div class="flex gap-2">
+              <button id="modeIn" class="pill bg-green-100 text-green-800 border border-green-200">Ienākums (+)</button>
+              <button id="modeOut" class="pill bg-red-100 text-red-800 border border-red-200">Izdevums (−)</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-3 flex-wrap">
+            <label class="text-sm text-gray-600" for="qtyInput">Daudzums</label>
+            <input id="qtyInput" type="number" min="1" value="1" class="w-24 px-3 py-2 rounded-lg border" />
+            <button id="manualBtn" class="px-3 py-2 rounded-lg bg-white border shadow-sm hover:bg-gray-50">⌨️ Manuāla ievade</button>
+          </div>
+        </div>
+
+        <div class="p-3 bg-white rounded-2xl shadow border">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-sm text-gray-600">Kamera</span>
+            <div class="flex gap-2 flex-wrap items-center">
+              <select id="cameraSelect" class="px-2 py-1 border rounded-lg text-sm"></select>
+              <button id="startBtn" class="px-3 py-2 rounded-lg bg-blue-600 text-white shadow hover:bg-blue-700">Start</button>
+              <button id="stopBtn" class="px-3 py-2 rounded-lg bg-gray-200 text-gray-900 hover:bg-gray-300">Stop</button>
+            </div>
+          </div>
+          <div class="aspect-[4/3] bg-black rounded-xl overflow-hidden">
+            <video id="preview" class="w-full h-full object-cover"></video>
+          </div>
+          <p id="lastScan" class="mt-2 text-sm text-gray-600">Nav skenējumu…</p>
+
+          <div class="mt-3 border-t pt-3">
+            <p class="text-sm font-medium">📷 Ja kamera nestrādā (piem., nav HTTPS vai iOS file režīmā), izmanto foto‑skenēšanu:</p>
+            <input id="photoInput" type="file" accept="image/*" capture="environment" class="mt-2" />
+            <img id="photoPreview" class="mt-2 max-h-48 rounded-lg hidden" alt="Foto priekšskatījums" />
+          </div>
+        </div>
+      </div>
+
+      <div class="space-y-3">
+        <div class="p-3 bg-white rounded-2xl shadow border">
+          <h2 class="font-semibold mb-2">🧾 Krājumu atlikums</h2>
+          <div class="overflow-auto max-h-64">
+            <table class="min-w-full text-sm" id="stockTable">
+              <thead class="sticky top-0 bg-gray-100">
+                <tr>
+                  <th class="text-left p-2">Kods</th>
+                  <th class="text-left p-2">Nosaukums</th>
+                  <th class="text-right p-2">Atlikums</th>
+                  <th class="text-right p-2">⋯</th>
+                </tr>
+              </thead>
+              <tbody id="stockBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="p-3 bg-white rounded-2xl shadow border">
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold">📚 Kustību žurnāls</h2>
+            <button id="clearLogBtn" class="px-3 py-2 rounded-lg bg-white border shadow-sm hover:bg-gray-50">Tīrīt žurnālu</button>
+          </div>
+          <div class="overflow-auto max-h-64">
+            <table class="min-w-full text-sm" id="logTable">
+              <thead class="sticky top-0 bg-gray-100">
+                <tr>
+                  <th class="text-left p-2">Datums</th>
+                  <th class="text-left p-2">Tips</th>
+                  <th class="text-left p-2">Kods</th>
+                  <th class="text-left p-2">Nosaukums</th>
+                  <th class="text-right p-2">Daudz.</th>
+                </tr>
+              </thead>
+              <tbody id="logBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="text-xs text-gray-500 py-4 space-y-1">
+      <p>Dati glabājas tikai šajā ierīcē (LocalStorage). Eksportē CSV grāmatvedībai.</p>
+      <p><strong>Padoms:</strong> Kameras piekļuve pārlūkā prasa <strong>HTTPS</strong> (izņemot <em>localhost</em>). iOS aizliedz kameru, ja atver failu pa taisno (file://). Ja nav HTTPS, izmanto augstāk redzamo foto‑skenēšanu.</p>
+    </footer>
+  </div>
+
+  <!-- Modāļi -->
+  <dialog id="nameDialog" class="rounded-xl p-0 border w-11/12 md:w-1/2">
+    <form method="dialog">
+      <div class="p-4 space-y-3">
+        <h3 class="font-semibold text-lg">Jauns produkts</h3>
+        <p class="text-sm text-gray-600">Ievadi nosaukumu kodam <span id="dlgCode" class="font-mono"></span></p>
+        <input id="dlgName" class="w-full px-3 py-2 rounded-lg border" placeholder="Piem., Riga Black Balsam 0.5L" />
+        <div class="flex justify-end gap-2 pt-2">
+          <button value="cancel" class="px-3 py-2 rounded-lg bg-gray-200">Atcelt</button>
+          <button id="dlgSave" value="default" class="px-3 py-2 rounded-lg bg-blue-600 text-white">Saglabāt</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="manualDialog" class="rounded-xl p-0 border w-11/12 md:w-1/2">
+    <form method="dialog">
+      <div class="p-4 space-y-3">
+        <h3 class="font-semibold text-lg">Manuāla kustība</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-sm text-gray-600">Kods</label>
+            <input id="manualCode" class="w-full px-3 py-2 rounded-lg border" />
+          </div>
+          <div>
+            <label class="text-sm text-gray-600">Nosaukums</label>
+            <input id="manualName" class="w-full px-3 py-2 rounded-lg border" placeholder="Brīvprātīgi" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-sm text-gray-600">Tips</label>
+            <select id="manualType" class="w-full px-3 py-2 rounded-lg border">
+              <option value="in">Ienākums (+)</option>
+              <option value="out">Izdevums (−)</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-sm text-gray-600">Daudzums</label>
+            <input id="manualQty" type="number" min="1" value="1" class="w-full px-3 py-2 rounded-lg border" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button value="cancel" class="px-3 py-2 rounded-lg bg-gray-200">Atcelt</button>
+          <button id="manualSave" value="default" class="px-3 py-2 rounded-lg bg-blue-600 text-white">Pievienot</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    // Drošs ZXing piekļūšanas veids — ja nav ielādējies, aplikācija turpina strādāt ar foto‑skenēšanu
+    const ZX = window.ZXingBrowser || null;
+    // mēģinām ielādēt rezerves CDN, ja nav
+    if(!ZX){
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/index.min.js';
+      s.async = true;
+      s.onload = ()=>{ console.log('ZXing loaded (fallback)'); };
+      document.head.appendChild(s);
+    }
+
+    // --- Datu slānis ---
+    const STORE_KEY = 'alc_inventory_v1';
+    const state = {
+      mode: 'in', // in | out
+      qty: 1,
+      devices: [],
+      controls: {},
+      inventory: {}, // { code: { name, stock } }
+      log: [] // [{ ts, type, code, name, qty }]
+    };
+
+    function save() {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ inventory: state.inventory, log: state.log }));
+    }
+    function load() {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      try {
+        const data = JSON.parse(raw);
+        state.inventory = data.inventory || {};
+        state.log = data.log || [];
+      } catch (e) { console.warn('Load error', e); }
+    }
+
+    function fmtDate(ts){
+      return new Date(ts).toLocaleString();
+    }
+
+    function upsertProduct(code, name){
+      if(!state.inventory[code]) state.inventory[code] = { name: name || '', stock: 0 };
+      else if(name && !state.inventory[code].name) state.inventory[code].name = name;
+    }
+
+    function applyMove(type, code, qty, name){
+      upsertProduct(code, name);
+      const item = state.inventory[code];
+      if(type === 'in') item.stock += qty; else item.stock -= qty;
+      state.log.unshift({ ts: Date.now(), type, code, name: item.name || name || '', qty });
+      save();
+      render();
+    }
+
+    function render(){
+      // stock
+      const tbody = document.getElementById('stockBody');
+      tbody.innerHTML = '';
+      const entries = Object.entries(state.inventory).sort((a,b)=> (a[1].name||a[0]).localeCompare(b[1].name||b[0]));
+      for(const [code, item] of entries){
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-2 font-mono text-xs">${code}</td>
+          <td class="p-2">
+            <input data-edit-name="${code}" value="${item.name||''}" placeholder="(nosaukums)" class="w-full px-2 py-1 border rounded" />
+          </td>
+          <td class="p-2 text-right tabular-nums">${item.stock}</td>
+          <td class="p-2 text-right">
+            <button data-adjust="${code}|+1" class="px-2 py-1 bg-green-100 rounded border">+1</button>
+            <button data-adjust="${code}|-1" class="px-2 py-1 bg-red-100 rounded border">-1</button>
+          </td>`;
+        tbody.appendChild(tr);
+      }
+      // log
+      const lbody = document.getElementById('logBody');
+      lbody.innerHTML = '';
+      for(const row of state.log){
+        const tr = document.createElement('tr');
+        const typeTxt = row.type === 'in' ? 'Ienākums' : 'Izdevums';
+        tr.innerHTML = `
+          <td class="p-2">${fmtDate(row.ts)}</td>
+          <td class="p-2">${typeTxt}</td>
+          <td class="p-2 font-mono text-xs">${row.code}</td>
+          <td class="p-2">${row.name||''}</td>
+          <td class="p-2 text-right">${row.qty}</td>`;
+        lbody.appendChild(tr);
+      }
+    }
+
+    // --- UI loģika ---
+    function setMode(m){
+      state.mode = m;
+      document.getElementById('modeIn').className = 'pill ' + (m==='in' ? 'bg-green-600 text-white' : 'bg-green-100 text-green-800 border border-green-200');
+      document.getElementById('modeOut').className = 'pill ' + (m==='out' ? 'bg-red-600 text-white' : 'bg-red-100 text-red-800 border border-red-200');
+    }
+
+    function setQty(v){ state.qty = Math.max(1, parseInt(v||1,10)); }
+
+    // --- Skenētājs ---
+    let codeReader = null;
+    let imgReader = null;
+    let currentDeviceId = null;
+
+    async function listCameras(){
+      if(!window.ZXingBrowser){ throw new Error('ZXing nav ielādēts'); }
+      const devices = await window.ZXingBrowser.BrowserMultiFormatReader.listVideoInputDevices();
+      state.devices = devices;
+      const sel = document.getElementById('cameraSelect');
+      sel.innerHTML = '';
+      devices.forEach((d,i)=>{
+        const opt = document.createElement('option');
+        opt.value = d.deviceId; opt.textContent = d.label || `Kamera ${i+1}`;
+        sel.appendChild(opt);
+      });
+      if(devices[0]) sel.value = devices[devices.length-1].deviceId; // parasti aizmugures kamera
+    }
+
+    async function start(){
+      if(codeReader){ await stop(); }
+      const deviceId = document.getElementById('cameraSelect').value;
+      currentDeviceId = deviceId;
+      if(!window.ZXingBrowser){ throw new Error('ZXing nav ielādēts'); }
+      codeReader = new window.ZXingBrowser.BrowserMultiFormatReader();
+      const video = document.getElementById('preview');
+      try{
+        await codeReader.decodeFromVideoDevice(deviceId, video, (res, err) => {
+          if(res){ onScan(res.getText()); }
+        });
+        document.getElementById('lastScan').textContent = 'Skenēšana sākta…';
+      }catch(e){
+        console.error(e);
+        document.getElementById('lastScan').textContent = 'Neizdevās palaist kameru — izmanto foto‑skenēšanu zemāk.';
+        alert('Neizdevās palaist kameru. Pārbaudi atļaujas/HTTPS. Var izmantot arī foto‑skenēšanu zemāk.');
+      }
+    }
+
+    async function stop(){
+      if(codeReader){
+        await codeReader.reset();
+        codeReader = null;
+        document.getElementById('lastScan').textContent = 'Skenēšana apturēta.';
+      }
+    }
+
+    let lastCode = null; let lastTime = 0;
+    async function onScan(code){
+      const now = Date.now();
+      // Pret dubultskenējumu (to pašu kodu 1 s laikā)
+      if(code === lastCode && (now - lastTime) < 1000) return;
+      lastCode = code; lastTime = now;
+      document.getElementById('lastScan').textContent = `Atrastais kods: ${code}`;
+
+      // Ja produkts nezināms — palūdz nosaukumu
+      if(!state.inventory[code] || !state.inventory[code].name){
+        document.getElementById('dlgCode').textContent = code;
+        document.getElementById('dlgName').value = state.inventory[code]?.name || '';
+        const dlg = document.getElementById('nameDialog');
+        dlg.returnValue = '';
+        dlg.showModal();
+        document.getElementById('dlgSave').onclick = (e)=>{
+          const name = document.getElementById('dlgName').value.trim();
+          upsertProduct(code, name);
+          save(); render();
+        };
+      }
+
+      applyMove(state.mode, code, state.qty);
+    }
+
+    // --- Eksports ---
+    function exportCSV(){
+      const rows = [['ts','date','type','code','name','qty']];
+      for(const r of state.log.slice().reverse()){
+        rows.push([r.ts, new Date(r.ts).toISOString(), r.type, r.code, (r.name||'').replaceAll('"','""'), r.qty]);
+      }
+      const csv = rows.map(r=>r.map(v=>`"${v}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `alko_kustibas_${new Date().toISOString().slice(0,10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // --- Notīrīt ---
+    function resetAll(){
+      if(!confirm('Notīrīt visus krājumus un žurnālu?')) return;
+      state.inventory = {}; state.log = []; save(); render();
+    }
+
+    function clearLog(){
+      if(!confirm('Notīrīt tikai žurnālu? Atlikumi netiks mainīti.')) return;
+      state.log = []; save(); render();
+    }
+
+    // --- Manuāla ievade ---
+    function openManual(){
+      const dlg = document.getElementById('manualDialog');
+      document.getElementById('manualCode').value = '';
+      document.getElementById('manualName').value = '';
+      document.getElementById('manualQty').value = state.qty;
+      document.getElementById('manualType').value = state.mode;
+      dlg.showModal();
+    }
+
+    function saveManual(){
+      const code = document.getElementById('manualCode').value.trim();
+      const name = document.getElementById('manualName').value.trim();
+      const qty = Math.max(1, parseInt(document.getElementById('manualQty').value||'1',10));
+      const type = document.getElementById('manualType').value;
+      if(!code) { alert('Nepieciešams kods.'); return; }
+      upsertProduct(code, name);
+      applyMove(type, code, qty, name);
+    }
+
+    // --- Eventu sasaiste ---
+    function bind(){
+      document.getElementById('modeIn').onclick = ()=>setMode('in');
+      document.getElementById('modeOut').onclick = ()=>setMode('out');
+      document.getElementById('qtyInput').oninput = (e)=> setQty(e.target.value);
+      document.getElementById('startBtn').onclick = start;
+      document.getElementById('stopBtn').onclick = stop;
+      document.getElementById('exportCsvBtn').onclick = exportCSV;
+      document.getElementById('resetBtn').onclick = resetAll;
+      document.getElementById('clearLogBtn').onclick = clearLog;
+      document.getElementById('manualBtn').onclick = openManual;
+      document.getElementById('manualSave').onclick = saveManual;
+
+      // Inline nosaukuma rediģēšana
+      document.getElementById('stockBody').addEventListener('change', (e)=>{
+        if(e.target.matches('input[data-edit-name]')){
+          const code = e.target.getAttribute('data-edit-name');
+          upsertProduct(code, e.target.value.trim());
+          save(); render();
+        }
+      });
+      // Ātrā +1/-1 korekcija
+      document.getElementById('stockBody').addEventListener('click', (e)=>{
+        const btn = e.target.closest('button[data-adjust]');
+        if(!btn) return;
+        const [code, delta] = btn.getAttribute('data-adjust').split('|');
+        const qty = Math.abs(parseInt(delta,10));
+        const type = delta.startsWith('-') ? 'out' : 'in';
+        applyMove(type, code, qty);
+      });
+    }
+
+    // --- Foto‑skenēšana (fallback) ---
+    async function decodeImageFile(file){
+      if(!file) return;
+      const img = document.getElementById('photoPreview');
+      img.classList.remove('hidden');
+      img.src = URL.createObjectURL(file);
+      img.onload = async ()=>{
+        try{
+          if(!imgReader){
+          if(!window.ZXingBrowser){ throw new Error('ZXing nav ielādēts'); }
+          imgReader = new window.ZXingBrowser.BrowserBarcodeReader();
+          }
+          const result = await imgReader.decodeFromImageElement(img);
+          if(result && result.getText){ onScan(result.getText()); }
+          else alert('Kodam neizdevās nolasīties no foto. Pamēģini nofotografēt tuvāk un labā apgaismojumā.');
+        }catch(err){
+          console.warn(err);
+          alert('Neizdevās nolasīt kodu no foto. Pamēģini vēlreiz.');
+        }finally{
+          URL.revokeObjectURL(img.src);
+        }
+      };
+    }
+
+    // --- Init ---
+    (async function(){
+      load();
+      bind();
+      setMode('in');
+      setQty(document.getElementById('qtyInput').value);
+      render();
+      try { await listCameras(); } catch(e) { document.getElementById('lastScan').textContent = 'Skenētāja bibliotēka nav ielādēta — izmanto foto‑skenēšanu zemāk.'; }
+      document.getElementById('photoInput').addEventListener('change', (e)=> decodeImageFile(e.target.files[0]));
+    })();
+  </script>
+</body>
+</html>
+
